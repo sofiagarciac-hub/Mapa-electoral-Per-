@@ -1,0 +1,146 @@
+---
+title: "Mapa del Perú"
+format: html
+editor: visual
+---
+
+```{r}
+# ============================================================
+# MAPA ELECTORAL DEL PERÚ POR PROVINCIAS
+# ============================================================
+
+library(sf)
+library(tidyverse)
+library(ggplot2)
+library(readxl)
+
+# ── 1. Carpetas ───────────────────────────────────────────────
+wd <- list()
+wd$root    <- "C:/Users/USUARIO/Downloads/"  # << CAMBIA ESTO
+wd$outputs <- "C:/Users/USUARIO/Downloads/"  # << CAMBIA ESTO
+
+# ── 2. Leer shapefile (con file.choose) ───────────────────────
+archivo_shp <- file.choose()   # selecciona el .shp
+mapa_prov   <- st_read(archivo_shp)
+
+# ── 3. Leer base electoral ────────────────────────────────────
+archivo_excel <- file.choose()  # selecciona el .xlsx
+resultados    <- read_excel(archivo_excel)
+
+# ── 4. Diagnóstico: ver nombres de columnas ───────────────────
+cat("Columnas shapefile:\n"); print(names(mapa_prov))
+cat("Columnas Excel:\n");     print(names(resultados))
+
+# ── 5. Detectar columna ubigeo automáticamente ────────────────
+posibles <- c("UBIGEO", "IDPROV", "COD_PROV", "CODPROV",
+               "UBIGEO_PROV", "ubigeo", "CODIGO", "codigo")
+col_shp  <- posibles[posibles %in% names(mapa_prov)][1]
+if (is.na(col_shp)) stop("No encontré columna ubigeo. Revisa names(mapa_prov)")
+cat(paste("Columna ubigeo del shapefile:", col_shp, "\n"))
+
+# ── 6. Detectar ancho del ubigeo (4 o 6 dígitos) ─────────────
+ancho <- max(nchar(trimws(as.character(mapa_prov[[col_shp]]))), na.rm = TRUE)
+cat(paste("Ancho ubigeo:", ancho, "dígitos\n"))
+
+# ── 7. Normalizar ubigeos ─────────────────────────────────────
+mapa_prov <- mapa_prov %>%
+  mutate(ubigeo = str_pad(as.character(.data[[col_shp]]),
+                           width = ancho, side = "left", pad = "0"))
+
+resultados <- resultados %>%
+  mutate(
+    ubigeo  = str_pad(as.character(ubigeo),
+                       width = ancho, side = "left", pad = "0"),
+    ganador = str_to_upper(str_trim(ganador))
+  )
+
+# ── 8. Verificar cuántos ubigeos coinciden ────────────────────
+n_match <- sum(mapa_prov$ubigeo %in% resultados$ubigeo)
+cat(paste("Provincias con match:", n_match, "de", nrow(mapa_prov), "\n"))
+if (n_match == 0) {
+  cat("Ejemplos shapefile:\n"); print(head(mapa_prov$ubigeo))
+  cat("Ejemplos Excel:\n");     print(head(resultados$ubigeo))
+  stop("Ningún ubigeo coincide. Revisa los ejemplos de arriba.")
+}
+
+# ── 9. Unir shapefile con resultados ──────────────────────────
+mapa_final <- mapa_prov %>%
+  left_join(resultados, by = "ubigeo")
+
+# ── 10. Colores por partido ───────────────────────────────────
+colores_partidos <- c(
+  "JUNTOS POR EL PERÚ"                   = "#32CD32",
+  "FUERZA POPULAR"                       = "#FFA500",
+  "OBRAS"                                = "#006400",
+  "PARTIDO DEL BUEN GOBIERNO"            = "#FFFF00",
+  "AHORA NACIÓN"                         = "#FF0000",
+  "PARTIDO POLÍTICO COOPERACIÓN POPULAR" = "#ecf0f1",
+  "RENOVACIÓN POPULAR"                   = "#3498db"
+)
+
+# Partidos sin color → gris automático
+extras <- setdiff(unique(na.omit(mapa_final$ganador)), names(colores_partidos))
+if (length(extras) > 0) {
+  cat("Partidos sin color asignado (→ gris):\n"); print(extras)
+  colores_partidos <- c(colores_partidos,
+                        setNames(rep("#bdc3c7", length(extras)), extras))
+}
+
+# ── 11. Crear mapa ────────────────────────────────────────────
+mapa <- ggplot(mapa_final) +
+  geom_sf(aes(fill = ganador),
+          color     = "black",
+          linewidth = 0.08) +
+  scale_fill_manual(
+    values       = colores_partidos,
+    na.value     = "#32CD32",
+    na.translate = FALSE,          # << quita NA de la leyenda
+    name         = "Partido ganador"
+  ) +
+  coord_sf(datum = st_crs(mapa_final)) +
+  labs(
+    title    = "Partido ganador por provincia",
+    subtitle = "Elecciones — Perú",
+    caption  = "Fuente: ONPE. Elaboración propia"
+  ) +
+  theme_bw() +
+  theme(
+    # Título centrado y con más espacio
+    plot.title          = element_text(size = 18, face = "bold",
+                                       hjust = 0.5, margin = margin(b = 4)),
+    plot.title.position = "plot",
+    plot.subtitle       = element_text(size = 13, hjust = 0.5,
+                                       color = "grey40",
+                                       margin = margin(b = 10)),
+    plot.caption        = element_text(size = 9, color = "grey50",
+                                       hjust = 0.5),
+    # Leyenda
+    legend.title        = element_text(size = 11, face = "bold"),
+    legend.text         = element_text(size = 9),
+    legend.position     = "right",
+    legend.key.size     = unit(0.5, "cm"),
+    # Quitar ejes y grilla
+    axis.title          = element_blank(),
+    axis.text           = element_blank(),
+    axis.ticks          = element_blank(),
+    panel.grid          = element_blank(),
+    panel.border        = element_blank(),
+    # Márgenes del gráfico
+    plot.background     = element_rect(fill = "white", color = NA),
+    plot.margin         = margin(15, 15, 10, 15)
+  )
+
+# ── 12. Mostrar ───────────────────────────────────────────────
+print(mapa)
+
+# ── 13. Guardar ───────────────────────────────────────────────
+ggsave(
+  filename = paste0(wd$outputs, "mapa_partido_ganador_provincias.png"),
+  plot     = mapa,
+  width    = 10,
+  height   = 12,
+  dpi      = 300,
+  bg       = "white"
+)
+cat("✅ Mapa guardado en:", wd$outputs, "\n")
+```
